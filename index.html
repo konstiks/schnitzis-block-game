@@ -836,15 +836,31 @@ const cv = $('game'), ctx = cv.getContext('2d');
 const reduceMotion = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 // ---------- Speicher ----------
+// Im Browser liegt der Spielstand im localStorage. In der iOS-App wird er zusätzlich in der App selbst
+// gesichert (UserDefaults), weil der Browserspeicher einer lokal geladenen Seite beim Beenden verloren gehen kann.
+// Die App gibt den gesicherten Stand beim Start als window.SBG_SAVED mit.
+const NATIVE = (window.SBG_SAVED && typeof window.SBG_SAVED === 'object') ? window.SBG_SAVED : {};
+const nativeSave = (k, v) => { try { const h = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.sbgSave; if (h) h.postMessage({ key: k, value: v }); } catch (e) {} };
+const store = {
+  get(k) {
+    if (NATIVE[k] != null) return String(NATIVE[k]);
+    try { return localStorage.getItem(k); } catch (e) { return null; }
+  },
+  set(k, v) {
+    v = String(v); NATIVE[k] = v;
+    try { localStorage.setItem(k, v); } catch (e) {}
+    nativeSave(k, v);
+  },
+};
 let progress = { unlocked: 1, stars: {}, items: {}, seen: {} };
-try { const p = JSON.parse(localStorage.getItem('sbg_progress') || 'null'); if (p && typeof p.unlocked === 'number') progress = { unlocked: p.unlocked, stars: p.stars || {}, items: p.items || {}, seen: p.seen || {} }; } catch (e) {}
+try { const p = JSON.parse(store.get('sbg_progress') || 'null'); if (p && typeof p.unlocked === 'number') progress = { unlocked: p.unlocked, stars: p.stars || {}, items: p.items || {}, seen: p.seen || {} }; } catch (e) {}
 const DEC = LEVELS.map(decodeLevel);
 FEATURES.forEach(f => { f.first = DEC.findIndex(f.test); });
 let soundOn = true;
-try { soundOn = localStorage.getItem('sbg_sound') !== '0'; } catch (e) {}
+try { soundOn = store.get('sbg_sound') !== '0'; } catch (e) {}
 let tutSeen = false;
-try { tutSeen = localStorage.getItem('sbg_tutorial') === '1'; } catch (e) {}
-function saveProgress() { try { localStorage.setItem('sbg_progress', JSON.stringify(progress)); } catch (e) {} }
+try { tutSeen = store.get('sbg_tutorial') === '1'; } catch (e) {}
+function saveProgress() { store.set('sbg_progress', JSON.stringify(progress)); }
 
 // ---------- Ton ----------
 let actx = null;
@@ -876,7 +892,7 @@ function setSoundBtn() {
     ? '<svg viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M16.5 8.5a5 5 0 0 1 0 7"/><path d="M19 6a8.5 8.5 0 0 1 0 12"/></svg>'
     : '<svg viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4z"/><path d="m17 9 5 6"/><path d="m22 9-5 6"/></svg>';
 }
-$('soundBtn').addEventListener('click', () => { soundOn = !soundOn; try { localStorage.setItem('sbg_sound', soundOn ? '1' : '0'); } catch (e) {} setSoundBtn(); if (soundOn) sfx.pick(); });
+$('soundBtn').addEventListener('click', () => { soundOn = !soundOn; store.set('sbg_sound', soundOn ? '1' : '0'); setSoundBtn(); if (soundOn) sfx.pick(); });
 setSoundBtn();
 
 // ---------- Spielzustand ----------
@@ -890,7 +906,7 @@ function loadLevel(i) {
   st.blocks.forEach(b => { b.vx = b.x; b.vy = b.y; });
   grid = buildGrid(st);
   moves = 0; history = []; won = false; drag = null; hint = null; particles = []; exiting = []; aim = null; streaks = [];
-  try { localStorage.setItem('sbg_last', String(lvlIdx)); } catch (e) {}
+  store.set('sbg_last', String(lvlIdx));
   updateHud(); renderPower(); layout();
   showTips();
 }
@@ -981,6 +997,26 @@ function updateHud() {
   $('moves').textContent = moves;
   $('par').textContent = DEC[lvlIdx].par;
   $('undoBtn').disabled = history.length === 0 || won;
+  saveBoard();
+}
+// Aktuelles Brett mitspeichern, damit man nach dem Schließen genau dort weitermacht
+function saveBoard() {
+  if (!st) return;
+  store.set('sbg_board', won ? '' : JSON.stringify({ lvl: lvlIdx, moves, b: st.blocks.map(b => b.out ? 0 : [b.x, b.y]) }));
+}
+function resumeBoard(saved) {
+  try {
+    const d = JSON.parse(saved || 'null');
+    if (!d || d.lvl !== lvlIdx || !Array.isArray(d.b) || d.b.length !== st.blocks.length) return;
+    d.b.forEach((p, i) => { const b = st.blocks[i]; if (p) { b.x = b.vx = p[0]; b.y = b.vy = p[1]; b.out = false; } else b.out = true; });
+    grid = buildGrid(st);
+    // Nur übernehmen, wenn sich nichts überlappt und alles auf dem Brett liegt
+    let cells = 0; for (const b of st.blocks) if (!b.out) cells += b.shape.length;
+    let used = 0; for (const v of grid) if (v >= 0) used++;
+    const inside = st.blocks.every(b => b.out || b.shape.every(([dx, dy]) => b.x + dx >= 0 && b.y + dy >= 0 && b.x + dx < st.w && b.y + dy < st.h && !st.walls.some(([wx, wy]) => wx === b.x + dx && wy === b.y + dy)));
+    if (!inside || used !== cells || st.blocks.every(b => b.out)) { loadLevel(lvlIdx); return; }
+    moves = d.moves | 0; updateHud();
+  } catch (e) { loadLevel(lvlIdx); }
 }
 function snapshot() { return { moves, blocks: st.blocks.map(b => ({ x: b.x, y: b.y, out: b.out })) }; }
 function restore(s) {
@@ -1089,6 +1125,8 @@ function win() {
   const firstTime = lvlNo >= progress.unlocked && !progress.stars[key];
   progress.stars[key] = Math.max(progress.stars[key] || 0, s);
   progress.unlocked = Math.max(progress.unlocked, Math.min(LEVELS.length + 1, lvlIdx + 2));
+  // Beim nächsten Start geht's mit dem folgenden Level weiter
+  store.set('sbg_last', String(Math.min(LEVELS.length - 1, lvlIdx + 1)));
   const gifts = [];
   if (firstTime) {
     for (const it of ITEMS) {
@@ -1143,7 +1181,7 @@ $('levelsBtn').addEventListener('click', openLevels);
 $('lvlClose').addEventListener('click', () => { $('lvlOv').hidden = true; if (won) { $('winOv').hidden = false; } else showTips(); });
 function openTut() { $('tutOv').hidden = false; drawTutPic(); }
 $('helpBtn').addEventListener('click', openTut);
-$('tutGo').addEventListener('click', () => { $('tutOv').hidden = true; tutSeen = true; try { localStorage.setItem('sbg_tutorial', '1'); } catch (e) {} showTips(); });
+$('tutGo').addEventListener('click', () => { $('tutOv').hidden = true; tutSeen = true; store.set('sbg_tutorial', '1'); showTips(); });
 
 // ---------- Zeichnen ----------
 function rr(c, x, y, w, h, r) { c.beginPath(); c.roundRect ? c.roundRect(x, y, w, h, r) : c.rect(x, y, w, h); }
@@ -1363,11 +1401,17 @@ function drawTutPic() {
 
 // ---------- Start ----------
 let startLvl = 0;
-try { startLvl = parseInt(localStorage.getItem('sbg_last') || '0', 10) || 0; } catch (e) {}
+try { startLvl = parseInt(store.get('sbg_last') || '0', 10) || 0; } catch (e) {}
 startLvl = Math.min(startLvl, progress.unlocked - 1, LEVELS.length - 1);
 grantUnlocks(); saveProgress();
+const savedBoard = store.get('sbg_board');
 loadLevel(startLvl);
+resumeBoard(savedBoard);
 requestAnimationFrame(frame);
+// Beim Verlassen der App noch einmal alles sichern
+const flush = () => { saveProgress(); saveBoard(); };
+document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); });
+window.addEventListener('pagehide', flush);
 if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => st && layout());
 if (!tutSeen) openTut();
 </script>

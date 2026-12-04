@@ -13,7 +13,7 @@ Ein kleines HTML5-Schiebepuzzle im Look von Schnitzis Shake Bar: Auf dem Brett l
 - Ein Block verlässt das Brett nur durch ein Tor in seiner Farbe, und nur wenn er ganz hindurchpasst. Ein breiter Block braucht ein breites Tor, oder eine Seite, an der er schmal ist.
 - Jedes Ziehen zählt als ein Zug, egal wie weit. Die Zahl unter „Ziel" ist die kleinstmögliche Zugzahl. Wer sie schafft, bekommt 3 Sterne.
 - Zurück macht den letzten Zug rückgängig, Neustart setzt das Level zurück, Tipp zeigt den nächsten sinnvollen Zug.
-- Freigeschaltete Level, Sterne, Power-ups und das zuletzt gespielte Level werden im Browser gespeichert.
+- Der Spielstand bleibt erhalten, auch wenn man das Spiel schließt: erreichte Level, Sterne, Power-ups und das gerade laufende Brett. Beim nächsten Start geht es genau dort weiter (nach einem geschafften Level mit dem nächsten).
 
 ## Mechaniken
 
@@ -54,3 +54,4 @@ Im Ordner `ios/` liegt ein Xcode-Projekt, das das Spiel als iOS-App verpackt (WK
 - Nach Änderungen am Spiel: `ios/sync-web.sh` ausführen, damit die App die neue `index.html` bekommt.
 - In Xcode `ios/BlockGame.xcodeproj` öffnen, unter Signing & Capabilities das Team wählen, dann Product → Archive → Distribute App → TestFlight.
 - Bundle-ID: `com.konstiks.schnitzisblockgame`
+- Spielstand: Die App sichert ihn zusätzlich in `UserDefaults` (Schlüssel `sbg.*`), weil der Browserspeicher einer lokal geladenen Seite in WKWebView beim Beenden verloren gehen kann. Das Spiel meldet jede Änderung über `window.webkit.messageHandlers.sbgSave`, beim Start bekommt es den Stand als `window.SBG_SAVED` zurück.
